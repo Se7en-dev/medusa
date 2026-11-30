@@ -1,14 +1,16 @@
-import { MedusaContainer } from "@medusajs/types"
+import { CreatePricesDTO, MedusaContainer } from "@medusajs/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/utils"
 
 export const createShippingFixtures = async ({
   container,
   shippingOptionNames,
   amount = 500,
+  prices = [{ amount, currency_code: "usd" }],
 }: {
   container: MedusaContainer
   shippingOptionNames: string[]
   amount?: number
+  prices?: CreatePricesDTO[]
 }) => {
   const remoteLink = container.resolve(ContainerRegistrationKeys.REMOTE_LINK)
 
@@ -58,7 +60,7 @@ export const createShippingFixtures = async ({
 
   const priceSets = await container.resolve(Modules.PRICING).createPriceSets(
     shippingOptions.map(() => ({
-      prices: [{ amount, currency_code: "usd" }],
+      prices,
     }))
   )
 

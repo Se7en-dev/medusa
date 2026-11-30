@@ -14,6 +14,7 @@ import {
   generatePublishableKey,
   generateStoreHeaders,
 } from "../../../../helpers/create-admin-user"
+import { createShippingFixtures } from "../../../helpers/create-shipping-fixtures"
 
 jest.setTimeout(50000)
 
@@ -401,6 +402,80 @@ medusaIntegrationTestRunner({
             }),
           })
         )
+      })
+
+      it("should apply the promotion once when the hook returns the items and the shipping price changes", async () => {
+        const promotion = await promotionModuleService.createPromotions({
+          code: "ITEMS_FROM_HOOK",
+          type: PromotionType.STANDARD,
+          status: PromotionStatus.ACTIVE,
+          application_method: {
+            type: "percentage",
+            target_type: "items",
+            allocation: "across",
+            value: 20,
+            currency_code: "usd",
+          },
+        })
+
+        // Free shipping above 5000: the discount re-prices shipping, so promotions are computed twice
+        const { region, salesChannel, shippingOptions, product } =
+          await createShippingFixtures({
+            container: appContainer,
+            shippingOptionNames: ["standard"],
+            prices: [
+              { amount: 1000, currency_code: "usd" },
+              {
+                amount: 0,
+                currency_code: "usd",
+                rules: { item_total: [{ operator: "gt", value: 5000 }] },
+              },
+            ],
+          })
+
+        const cart = await cartModuleService.createCarts({
+          currency_code: "usd",
+          region_id: region.id,
+          sales_channel_id: salesChannel.id,
+          shipping_address: { country_code: "us" },
+          items: [
+            {
+              unit_price: 2000,
+              quantity: 3,
+              title: "Test item",
+              product_id: product.id,
+              variant_id: product.variants[0].id,
+              requires_shipping: true,
+            } as any,
+          ],
+        })
+
+        await cartModuleService.addShippingMethods(cart.id, [
+          {
+            amount: 0,
+            name: shippingOptions[0].name,
+            shipping_option_id: shippingOptions[0].id,
+          },
+        ])
+
+        setPromotionContextHook = ({ cart }) =>
+          new StepResponse({
+            items: cart.items.map((item) => ({ ...item, custom_flag: "true" })),
+          })
+
+        const response = await api.post(
+          `/store/carts/${cart.id}/promotions`,
+          { promo_codes: [promotion.code] },
+          storeHeaders
+        )
+
+        expect(response.status).toEqual(200)
+        expect(response.data.cart.shipping_methods).toEqual([
+          expect.objectContaining({ amount: 1000 }),
+        ])
+        expect(response.data.cart.items[0].adjustments).toEqual([
+          expect.objectContaining({ code: promotion.code, amount: 1200 }),
+        ])
       })
     })
   },

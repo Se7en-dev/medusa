@@ -1,4 +1,5 @@
 import {
+  ComputeActionAdjustmentLine,
   ComputeActionContext,
   ComputeActionOptions,
   IPromotionModuleService,
@@ -29,9 +30,29 @@ export interface GetActionsToComputeFromPromotionsStepInput {
    * context with arbitrary attributes (e.g. `company.id`, "custom_tier").
    *
    * Values from `additional_promotion_context` take precedence over values on
-   * `computeActionContext` when keys conflict.
+   * `computeActionContext` when keys conflict, except for the `adjustments` of
+   * the `items` and `shipping_methods` it returns, which are taken from
+   * `computeActionContext`.
    */
   additional_promotion_context?: Record<string, unknown>
+}
+
+function withCurrentAdjustments<
+  T extends { id: string; adjustments?: ComputeActionAdjustmentLine[] },
+>(lines: T[] | undefined, currentLines: T[] = []): T[] | undefined {
+  if (!Array.isArray(lines)) {
+    return lines
+  }
+
+  const currentLinesById = new Map(currentLines.map((line) => [line.id, line]))
+
+  return lines.map((line) => {
+    const currentLine = currentLinesById.get(line.id)
+
+    return currentLine?.adjustments
+      ? { ...line, adjustments: currentLine.adjustments }
+      : line
+  })
 }
 
 export const getActionsToComputeFromPromotionsStepId =
@@ -71,6 +92,22 @@ export const getActionsToComputeFromPromotionsStep = createStep(
     const mergedContext: ComputeActionContext = {
       ...computeActionContext,
       ...(setPromotionContextResult ?? {}),
+    }
+
+    // The hook result can be reused after the cart changed, e.g. when the
+    // promotions are computed again after shipping is re-priced.
+    if (setPromotionContextResult?.items) {
+      mergedContext.items = withCurrentAdjustments(
+        mergedContext.items,
+        computeActionContext.items
+      )
+    }
+
+    if (setPromotionContextResult?.shipping_methods) {
+      mergedContext.shipping_methods = withCurrentAdjustments(
+        mergedContext.shipping_methods,
+        computeActionContext.shipping_methods
+      )
     }
 
     const actionsToCompute = await promotionService.computeActions(
